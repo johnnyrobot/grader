@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useRef, useState, useEffect, useCallback } from "react";
 import { checkHealth, setBaseUrl, setToken, fetchQueue, GradeItem, QueueData, connectWebSocket } from "./api";
 import { QueueScreen } from "./screens/Queue";
 import { SplitView } from "./screens/SplitView";
@@ -23,6 +23,7 @@ const ENGINE_STARTUP_BUDGET_MS = 120_000;
 const ENGINE_POLL_INTERVAL_MS = 1_000;
 /** How often to keep looking after the wait has already been reported as a failure. */
 const ENGINE_RECHECK_INTERVAL_MS = 3_000;
+const ENGINE_HEALTH_INTERVAL_MS = 5_000;
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -96,20 +97,22 @@ async function getEngineInfo(): Promise<EngineInfo> {
 export default function App() {
   const onboardingComplete = localStorage.getItem("grader_onboarding_complete") === "true";
   const [screen, setScreen] = useState<Screen>(onboardingComplete ? "queue" : "wizard");
-  const [engineReady, setEngineReady] = useState(false);
+  const [engineSession, setEngineSession] = useState(0);
+  const queueRequest = useRef(0);
   const [queueData, setQueueData] = useState<QueueData | null>(null);
   const [currentItem, setCurrentItem] = useState<GradeItem | null>(null);
   const [assignmentId, setAssignmentId] = useState("default");
   const [selectedLane, setSelectedLane] = useState<string | undefined>(undefined);
+  const [progressIssue, setProgressIssue] = useState("");
   const [engineIssue, setEngineIssue] = useState("");
   const [recoveringEngine, setRecoveringEngine] = useState(false);
   const [engineFailure, setEngineFailure] = useState<EngineFailure | null>(null);
 
   /** Take up a live engine: adopt its token, clear any failure, and show the app. */
-  const adoptEngine = useCallback(async () => {
+  const adoptEngine = useCallback(async (reconnect = false) => {
     const info = await getEngineInfo();
     if (info.token) setToken(info.token);
-    setEngineReady(true);
+    setEngineSession(session => reconnect ? session + 1 : session || 1);
     setEngineIssue("");
     setEngineFailure(null);
     if (onboardingComplete) setScreen("queue");
@@ -131,11 +134,14 @@ export default function App() {
   }, [adoptEngine]);
 
   const refreshQueue = useCallback(async () => {
+    const request = ++queueRequest.current;
     try {
       const data = await fetchQueue(assignmentId, selectedLane);
+      if (request !== queueRequest.current) return;
       setQueueData(data);
       setEngineIssue("");
     } catch (error) {
+      if (request !== queueRequest.current) return;
       setEngineIssue(`Local engine connection failed. ${(error as Error).message}`);
     }
   }, [assignmentId, selectedLane]);
@@ -145,18 +151,25 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!engineReady) return;
+    if (!engineSession) return;
     const ws = connectWebSocket((msg) => {
-      if (msg.type === "job_done" || msg.type === "job_progress") {
+      if (msg.type === "ready") setProgressIssue("");
+      if (msg.type === "ready" || msg.type === "job_done" || msg.type === "job_progress") {
         refreshQueue();
       }
     });
-    return () => ws.close();
-  }, [engineReady, refreshQueue]);
+    ws.onclose = () => setProgressIssue("Live grading progress disconnected. Reconnect to refresh the queue.");
+    return () => {
+      ws.onclose = null;
+      queueRequest.current++;
+      ws.onmessage = null;
+      ws.close();
+    };
+  }, [engineSession, refreshQueue]);
 
   useEffect(() => {
-    if (engineReady) refreshQueue();
-  }, [engineReady, refreshQueue]);
+    if (engineSession) refreshQueue();
+  }, [engineSession, refreshQueue]);
 
   // Keep looking after the wait has been reported as a failure. An engine that was merely
   // slow still becomes usable, and the teacher should not have to press anything for that.
@@ -165,7 +178,7 @@ export default function App() {
     let watching = true;
     const interval = window.setInterval(async () => {
       if (!watching) return;
-      if (await checkHealth()) await adoptEngine();
+      if (await checkHealth()) await adoptEngine(true);
     }, ENGINE_RECHECK_INTERVAL_MS);
     return () => {
       watching = false;
@@ -174,13 +187,13 @@ export default function App() {
   }, [engineFailure, recoveringEngine, adoptEngine]);
 
   useEffect(() => {
-    if (!engineReady) return;
+    if (!engineSession) return;
     const interval = window.setInterval(async () => {
       const ok = await checkHealth();
       if (!ok) setEngineIssue("Local engine connection lost. Restart the engine, then continue reviewing.");
-    }, 5000);
+    }, ENGINE_HEALTH_INTERVAL_MS);
     return () => window.clearInterval(interval);
-  }, [engineReady]);
+  }, [engineSession]);
 
   const recoverEngine = useCallback(async () => {
     setRecoveringEngine(true);
@@ -189,8 +202,7 @@ export default function App() {
       // Never tear down an engine that is answering. A slow start is indistinguishable
       // from a failure here, and restarting would kill the process being waited on.
       if (await checkHealth()) {
-        await adoptEngine();
-        await refreshQueue();
+        await adoptEngine(true);
         return;
       }
 
@@ -201,8 +213,7 @@ export default function App() {
 
       const failure = await awaitEngine(ENGINE_STARTUP_BUDGET_MS);
       if (!failure) {
-        await adoptEngine();
-        await refreshQueue();
+        await adoptEngine(true);
         return;
       }
       setEngineIssue("The local engine restarted, but it did not become ready in time.");
@@ -220,13 +231,13 @@ export default function App() {
     } finally {
       setRecoveringEngine(false);
     }
-  }, [refreshQueue, adoptEngine]);
+  }, [adoptEngine]);
 
   const handleWizardComplete = async (t: string) => {
     const info = await getEngineInfo();
     setToken(info.token || t);
     localStorage.setItem("grader_onboarding_complete", "true");
-    setEngineReady(true);
+    setEngineSession(session => session + 1);
     setScreen("queue");
   };
 
@@ -246,7 +257,7 @@ export default function App() {
     return <EngineUnavailable error={engineFailure} retrying={recoveringEngine} onRetry={recoverEngine} />;
   }
 
-  if (screen === "wizard" || !engineReady) {
+  if (screen === "wizard" || !engineSession) {
     return <FirstRunWizard onEngineReady={checkEngine} onComplete={handleWizardComplete} />;
   }
 
@@ -275,7 +286,7 @@ export default function App() {
       selectedLane={selectedLane}
       setSelectedLane={setSelectedLane}
       onRefresh={refreshQueue}
-      engineIssue={engineIssue}
+      engineIssue={engineIssue || progressIssue}
       recoveringEngine={recoveringEngine}
       onRecoverEngine={recoverEngine}
       onOpenModels={() => setScreen("models")}

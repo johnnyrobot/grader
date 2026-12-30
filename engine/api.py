@@ -17,6 +17,8 @@ by grader.approvals, and canvas_post asks postable() rather than reading it.
 
 from __future__ import annotations
 
+import asyncio
+import hmac
 import json
 import logging
 import os
@@ -269,15 +271,62 @@ _approvals = ApprovalStore(_db, _audit)
 
 _jobs: dict[str, dict] = {}
 _job_lock = threading.Lock()
-_ws_clients: list[WebSocket] = []
+_AUTH_TIMEOUT = 5
+_SEND_TIMEOUT = 5
+_MAX_PENDING = 64
+_ws_lock = threading.Lock()
+
+
+class _JobSocket:
+    def __init__(self, ws: WebSocket):
+        self.ws = ws
+        self.loop = asyncio.get_running_loop()
+        self.writer = asyncio.Lock()
+        self.pending = 0
+
+    def remove(self) -> None:
+        with _ws_lock:
+            _ws_clients.pop(self.ws, None)
+
+    async def send(self, msg: dict) -> None:
+        async with self.writer:
+            with _ws_lock:
+                overloaded = self.pending >= _MAX_PENDING
+                self.pending -= 1
+                if self.ws not in _ws_clients:
+                    return
+            if not overloaded:
+                try:
+                    await asyncio.wait_for(self.ws.send_json(msg), _SEND_TIMEOUT)
+                    return
+                except Exception as exc:
+                    logger.debug("Job socket send failed (%s)", type(exc).__name__)
+            await self.drop()
+
+    async def drop(self) -> None:
+        self.remove()
+        try:
+            await asyncio.wait_for(self.ws.close(code=1013), _SEND_TIMEOUT)
+        except (TimeoutError, RuntimeError, OSError, WebSocketDisconnect):
+            pass
+
+
+_ws_clients: dict[WebSocket, _JobSocket] = {}
 
 
 def _broadcast(msg: dict) -> None:
-    for ws in list(_ws_clients):
-        try:
-            ws.send_json(msg)
-        except Exception:
-            _ws_clients.remove(ws)
+    # Bound outstanding work even if the socket's event loop is stalled.
+    with _ws_lock:
+        for client in list(_ws_clients.values()):
+            if client.pending >= _MAX_PENDING:
+                continue
+            client.pending += 1
+            task = client.send(msg)
+            try:
+                asyncio.run_coroutine_threadsafe(task, client.loop)
+            except RuntimeError:
+                task.close()
+                _ws_clients.pop(client.ws, None)
 
 
 class _SqliteGradeStore:
@@ -887,14 +936,39 @@ def get_audit(entity: str | None = None, limit: int = 50) -> list[dict]:
 @app.websocket("/ws/jobs")
 async def ws_jobs(ws: WebSocket) -> None:
     await ws.accept()
-    _ws_clients.append(ws)
+    client = _JobSocket(ws)
     try:
+        try:
+            frame = await asyncio.wait_for(ws.receive(), _AUTH_TIMEOUT)
+            if frame["type"] == "websocket.disconnect":
+                return
+            auth = json.loads(frame.get("text") or "")
+            token = auth.get("token") if isinstance(auth, dict) else None
+            if (not isinstance(token, str) or auth.get("type") != "auth"
+                    or not hmac.compare_digest(token.encode(), ENGINE_TOKEN.encode())):
+                raise ValueError
+        except (ValueError, RecursionError, TimeoutError) as exc:
+            logger.debug("Job socket authentication rejected (%s)", type(exc).__name__)
+            await ws.close(code=1008)
+            return
+
+        async with client.writer:
+            with _ws_lock:
+                _ws_clients[ws] = client
+            await asyncio.wait_for(ws.send_json({"type": "ready"}), _SEND_TIMEOUT)
         while True:
-            msg = await ws.receive_text()
-            if msg == "ping":
-                await ws.send_json({"type": "pong"})
-    except WebSocketDisconnect:
-        _ws_clients.remove(ws)
+            frame = await ws.receive()
+            if frame["type"] == "websocket.disconnect":
+                return
+            if frame.get("text") == "ping":
+                async with client.writer:
+                    await asyncio.wait_for(ws.send_json({"type": "pong"}), _SEND_TIMEOUT)
+    except TimeoutError:
+        await client.drop()
+    except (WebSocketDisconnect, OSError, RuntimeError) as exc:
+        logger.debug("Job socket disconnected (%s)", type(exc).__name__)
+    finally:
+        client.remove()
 
 
 # ---------------------------------------------------------------------------

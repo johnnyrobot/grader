@@ -51,8 +51,40 @@ async function captureVisualScreen(page: Page, name: string) {
   };
 }
 
+test("authenticated job events refresh the visible queue", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("grader_onboarding_complete", "true"));
+  let summary = "Initial batch";
+  await page.route("http://127.0.0.1:8756/api/queue**", route =>
+    route.fulfill({ json: { ...queue, stats: { ...queue.stats, summary } } }));
+  let send: ((message: string) => void) | undefined;
+  await page.routeWebSocket("ws://127.0.0.1:8756/ws/jobs", socket => {
+    socket.onMessage(data => {
+      const frame = JSON.parse(String(data));
+      expect(frame.type === "auth" && frame.token === "fixture-key").toBe(true);
+      send = message => socket.send(message);
+      send(JSON.stringify({ type: "ready" }));
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByText(summary)).toBeVisible();
+  await expect.poll(() => Boolean(send)).toBe(true);
+  summary = "One graded";
+  send!(JSON.stringify({ type: "job_progress", job_id: "x", done: 1, total: 2 }));
+  await expect(page.getByText(summary)).toBeVisible();
+  summary = "Batch completed";
+  send!(JSON.stringify({ type: "job_done", job_id: "x", results: [] }));
+  await expect(page.getByText(summary)).toBeVisible();
+});
+
 test.beforeEach(async ({ page }) => {
-  await page.routeWebSocket("ws://127.0.0.1:8756/ws/jobs", () => {});
+  await page.addInitScript(() => localStorage.setItem("grader_engine_token", "fixture-key"));
+  await page.routeWebSocket("ws://127.0.0.1:8756/ws/jobs", socket => {
+    socket.onMessage(data => {
+      const frame = JSON.parse(String(data));
+      expect(frame.type === "auth" && frame.token === "fixture-key").toBe(true);
+      socket.send(JSON.stringify({ type: "ready" }));
+    });
+  });
   await page.route("http://127.0.0.1:8756/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
