@@ -49,6 +49,19 @@ def auth(api):
     return {"Authorization": f"Bearer {api.ENGINE_TOKEN}"}
 
 
+def test_engine_route_table(api):
+    expected = Path(__file__).with_name("route_table.txt").read_text(encoding="utf-8").splitlines()
+    actual = sorted(
+        f"{method} {route.path}"
+        for route in api.app.routes
+        for method in (getattr(route, "methods", None) or {"WEBSOCKET"})
+        if method not in ("HEAD", "OPTIONS")
+    )
+    assert actual == expected, (
+        "a route was added or removed; update route_table.txt in the same commit and say why"
+    )
+
+
 # ---------------------------------------------------------------------------
 # The bearer token — the only thing standing in front of a teacher's data
 # ---------------------------------------------------------------------------
