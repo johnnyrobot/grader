@@ -106,3 +106,7 @@ fixtures/live-e2e/
 clean-machine-runbook.md
 clean-machine-manual-evidence.json
 clean-machine-evidence/
+
+# Agent session leftovers
+.omo/
+.codegraph
