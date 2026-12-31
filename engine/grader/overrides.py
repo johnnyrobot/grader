@@ -64,16 +64,6 @@ class Override:
     rubric_version: str = "1"
     created_at: str = ""
 
-    @property
-    def is_raised(self) -> bool:
-        """Teacher gave a higher score than the AI."""
-        return self.teacher_total > self.ai_total
-
-    @property
-    def is_lowered(self) -> bool:
-        """Teacher gave a lower score than the AI."""
-        return self.teacher_total < self.ai_total
-
 
 class OverrideStore:
     """SQLite-backed override history with pattern detection for rubric refinement."""
