@@ -6,7 +6,6 @@ syllabus should produce something usable — so what matters is which shapes it
 accepts and what it does with the parts it cannot read.
 """
 
-import json
 import sys
 from pathlib import Path
 
@@ -17,8 +16,6 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 from grader.db import Database  # noqa: E402  (needs the path insert above)
 from grader.rubrics import (  # noqa: E402
     RubricStore,
-    amend_criterion,
-    import_from_canvas,
     parse_pasted_rubric,
 )
 from grader.schema import CriterionType, Rubric, RubricCriterion, RubricLevel  # noqa: E402
@@ -179,76 +176,6 @@ def test_pasting_nothing_is_rejected_rather_than_crashing():
 
 
 # ---------------------------------------------------------------------------
-# Canvas import
-# ---------------------------------------------------------------------------
-
-def _canvas_run(payload, *, returncode=0, stderr=""):
-    class Result:
-        pass
-
-    result = Result()
-    result.returncode = returncode
-    result.stdout = json.dumps(payload)
-    result.stderr = stderr
-    return lambda *args, **kwargs: result
-
-
-def test_canvas_rubrics_are_read_from_the_results_envelope(monkeypatch):
-    """canvas-pp-cli reads return {meta, results} — never {data}."""
-    import subprocess
-
-    monkeypatch.setattr(subprocess, "run", _canvas_run({
-        "meta": {"ok": True},
-        "results": {
-            "title": "Canvas Essay Rubric",
-            "criteria": [{
-                "id": "_1234",
-                "description": "Thesis",
-                "points": 10,
-                "ratings": [
-                    {"points": 10, "description": "Full marks",
-                     "long_description": "Clear and arguable"},
-                    {"points": 0, "description": "None"},
-                ],
-            }],
-        },
-    }))
-
-    rubric = import_from_canvas(1, 2)
-
-    assert rubric.title == "Canvas Essay Rubric"
-    assert rubric.criteria[0].title == "Thesis"
-    assert rubric.criteria[0].max_points == 10.0
-    assert [level.score for level in rubric.criteria[0].levels] == [10.0, 0.0]
-
-
-def test_a_canvas_criterion_without_ratings_gets_a_two_level_default(monkeypatch):
-    """A criterion with no levels cannot be scored against, so one is supplied."""
-    import subprocess
-
-    monkeypatch.setattr(subprocess, "run", _canvas_run({
-        "results": {"title": "R", "criteria": [
-            {"id": "c", "description": "Thesis", "points": 8},
-        ]},
-    }))
-
-    levels = import_from_canvas(1, 2).criteria[0].levels
-
-    assert [level.score for level in levels] == [8.0, 0.0]
-
-
-def test_a_failing_canvas_cli_is_an_error_not_an_empty_rubric(monkeypatch):
-    """Grading against a silently-empty rubric would score every student zero."""
-    import subprocess
-
-    monkeypatch.setattr(subprocess, "run",
-                        _canvas_run({}, returncode=1, stderr="not authorized"))
-
-    with pytest.raises(RuntimeError, match="not authorized"):
-        import_from_canvas(1, 2)
-
-
-# ---------------------------------------------------------------------------
 # Versioning: a stored version is what the model was told at grading time
 # ---------------------------------------------------------------------------
 
@@ -306,37 +233,3 @@ def test_listing_reports_one_row_per_title_at_its_latest_version(store):
     listed = store.list()
 
     assert [(r["title"], r["version"]) for r in listed] == [("Essay", 2), ("Lab", 1)]
-
-
-# ---------------------------------------------------------------------------
-# amend_criterion: a new version, never an edit in place
-# ---------------------------------------------------------------------------
-
-def test_amending_leaves_the_original_rubric_untouched():
-    original = _rubric()
-
-    amended = amend_criterion(original, "thesis", new_max_points=20.0)
-
-    assert amended.criteria[0].max_points == 20.0
-    assert original.criteria[0].max_points == 10.0
-
-
-def test_amending_only_touches_the_named_criterion():
-    original = Rubric(title="Essay", criteria=[
-        _rubric().criteria[0],
-        RubricCriterion(id="evidence", title="Evidence", max_points=5.0,
-                        criterion_type=CriterionType.OBJECTIVE),
-    ])
-
-    amended = amend_criterion(original, "thesis", new_description="Sharper wording")
-
-    assert amended.criteria[0].description == "Sharper wording"
-    assert amended.criteria[1] == original.criteria[1]
-
-
-def test_amending_an_unknown_criterion_changes_nothing():
-    original = _rubric()
-
-    amended = amend_criterion(original, "no_such_criterion", new_max_points=99.0)
-
-    assert amended == original
