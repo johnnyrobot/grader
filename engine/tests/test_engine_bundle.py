@@ -215,3 +215,26 @@ class TestLocatingTheBundle:
         resources.mkdir(parents=True)
 
         assert verify_engine_bundle.locate_bundle(tmp_path / "Grader.app") == resources
+
+
+class TestEngineSourceAllowlist:
+    """The bundle ships only the engine source the runtime imports."""
+
+    def test_copy_engine_source_ships_only_api_and_grader(self, tmp_path, monkeypatch):
+        engine_src = tmp_path / "engine"
+        (engine_src / "grader").mkdir(parents=True)
+        (engine_src / "api.py").write_text("app = None\n")
+        (engine_src / "grader" / "x.py").write_text("X = 1\n")
+        (engine_src / "bench.py").write_text("BENCH = 1\n")
+        (engine_src / "tests").mkdir()
+        (engine_src / "tests" / "t.py").write_text("T = 1\n")
+        (engine_src / "notes.txt").write_text("notes\n")
+        engine_dest = tmp_path / "resources" / "engine"
+
+        monkeypatch.setattr(build_engine_bundle, "PROJECT_ROOT", tmp_path)
+        monkeypatch.setattr(build_engine_bundle, "ENGINE_DEST", engine_dest)
+
+        build_engine_bundle.copy_engine_source()
+
+        assert {p.name for p in engine_dest.iterdir()} == {"api.py", "grader"}
+        assert (engine_dest / "grader" / "x.py").is_file()

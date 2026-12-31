@@ -62,6 +62,10 @@ ENGINE_EXCLUDES = (
 )
 ENGINE_EXCLUDE_SUFFIXES = (".pyc", ".pyo")
 
+# Only these top-level names ship. Everything else under engine/ is development
+# scaffolding or research code that nothing in the bundle may reach.
+ENGINE_SHIPPED = ("api.py", "grader")
+
 # Installed weight that no runtime import path reaches. Everything here is either a
 # package's own test suite or headers for compiling against it.
 SITE_PACKAGES_PRUNE = (
@@ -171,6 +175,8 @@ def copy_engine_source() -> None:
     def ignore(directory: str, names: list[str]) -> set[str]:
         skipped = {name for name in names if name in ENGINE_EXCLUDES}
         skipped |= {name for name in names if name.endswith(ENGINE_EXCLUDE_SUFFIXES)}
+        if Path(directory) == PROJECT_ROOT / "engine":
+            skipped |= {name for name in names if name not in ENGINE_SHIPPED}
         return skipped
 
     shutil.copytree(PROJECT_ROOT / "engine", ENGINE_DEST, ignore=ignore)
