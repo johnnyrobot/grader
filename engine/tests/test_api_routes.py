@@ -49,6 +49,19 @@ def auth(api):
     return {"Authorization": f"Bearer {api.ENGINE_TOKEN}"}
 
 
+def test_engine_route_table(api):
+    expected = Path(__file__).with_name("route_table.txt").read_text(encoding="utf-8").splitlines()
+    actual = sorted(
+        f"{method} {route.path}"
+        for route in api.app.routes
+        for method in (getattr(route, "methods", None) or {"WEBSOCKET"})
+        if method not in ("HEAD", "OPTIONS")
+    )
+    assert actual == expected, (
+        "a route was added or removed; update route_table.txt in the same commit and say why"
+    )
+
+
 # ---------------------------------------------------------------------------
 # The bearer token — the only thing standing in front of a teacher's data
 # ---------------------------------------------------------------------------
@@ -729,3 +742,87 @@ def test_attaching_a_file_outside_the_data_directory_is_refused(
     assert response.status_code == 400
     assert client.get("/api/grades/gr_a/attachments",
                       headers=auth).json()["attachments"] == []
+
+
+def receive_frame(ws):
+    import anyio
+
+    async def receive():
+        with anyio.fail_after(2):
+            return await ws._send_rx.receive()
+
+    return ws.portal.call(receive)
+
+
+def test_job_done_delivery(api, client, monkeypatch):
+    monkeypatch.setattr(api, "ENGINE_TOKEN", "fixture-key")
+
+    done = {"type": "job_done", "job_id": "x", "results": []}
+    with client.websocket_connect("/ws/jobs") as ws:
+        authenticate(ws)
+        progress = {"type": "job_progress", "job_id": "x", "done": 1, "total": 1}
+        api._broadcast(progress)
+        api._broadcast(done)
+        assert receive_event(ws) == progress
+        assert receive_event(ws) == done
+    assert not api._ws_clients
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [None, "{", "[]", '{"type":"auth"}', '{"type":"auth","token":"wrong"}', "ping"],
+    ids=["silent", "malformed", "array", "missing", "incorrect", "ping"],
+)
+def test_jobs_refuses_unauthenticated_frames(api, client, monkeypatch, frame):
+    monkeypatch.setattr(api, "ENGINE_TOKEN", "fixture-key")
+    monkeypatch.setattr(api, "_AUTH_TIMEOUT", 0.25)
+    with client.websocket_connect("/ws/jobs") as ws:
+        api._broadcast({"type": "job_done", "job_id": "x", "results": [{}]})
+        if frame is not None:
+            ws.send_text(frame)
+        response = receive_frame(ws)
+        assert response["type"] == "websocket.close"
+        assert response["code"] == 1008
+
+
+def test_jobs_never_replays_pending_auth_events(api, client, monkeypatch):
+    monkeypatch.setattr(api, "ENGINE_TOKEN", "fixture-key")
+    with client.websocket_connect("/ws/jobs") as ws:
+        api._broadcast({"type": "job_done", "job_id": "x", "results": [{}]})
+        authenticate(ws)
+        ws.send_text("ping")
+        assert receive_event(ws) == {"type": "pong"}
+
+
+def receive_event(ws):
+    import json
+
+    return json.loads(receive_frame(ws)["text"])
+
+
+def authenticate(ws):
+    ws.send_json({"type": "auth", "token": "fixture-key"})
+    assert receive_event(ws) == {"type": "ready"}
+
+
+@pytest.mark.parametrize("stall", [True, False])
+def test_failed_job_socket_is_dropped_without_interrupting_others(api, client, monkeypatch, stall):
+    import asyncio
+
+    monkeypatch.setattr(api, "ENGINE_TOKEN", "fixture-key")
+    monkeypatch.setattr(api, "_SEND_TIMEOUT", 0.25)
+
+    async def fail(message):
+        if stall:
+            await asyncio.Event().wait()
+        raise OSError
+
+    with client.websocket_connect("/ws/jobs") as slow, client.websocket_connect("/ws/jobs") as live:
+        authenticate(slow)
+        monkeypatch.setattr(next(iter(api._ws_clients)), "send_json", fail)
+        authenticate(live)
+        done = {"type": "job_done", "job_id": "x", "results": []}
+        api._broadcast(done)
+        assert receive_event(live) == done
+        assert receive_frame(slow)["type"] == "websocket.close"
+        assert len(api._ws_clients) == 1

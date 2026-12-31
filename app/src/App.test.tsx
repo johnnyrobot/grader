@@ -1,6 +1,7 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { connectWebSocket, fetchQueue, type QueueData } from "./api";
 import App from "./App";
 import { ThemeProvider } from "./theme";
 
@@ -18,6 +19,9 @@ vi.mock("./api", () => ({
   checkHealth: (...args: unknown[]) => checkHealth(...args),
   setBaseUrl: vi.fn(),
   setToken: vi.fn(),
+  canvasTargetOf: () => null,
+  fetchPostQueue: async () => ({ pending: 0 }),
+  checkUpdates: async () => ({ update_available: false }),
   fetchQueue: vi.fn().mockResolvedValue({ items: [], stats: { total: 0, review_first: 0, standard: 0, high_confidence: 0, summary: "" } }),
   connectWebSocket: vi.fn(() => ({ close: vi.fn() })),
 }));
@@ -49,6 +53,48 @@ describe("App engine startup", () => {
   async function drainHealthPolling() {
     await vi.advanceTimersByTimeAsync(130_000);
   }
+
+  it("refreshes on readiness and progress without overwriting completion with older data", async () => {
+    localStorage.setItem("grader_onboarding_complete", "true");
+    invoke.mockResolvedValue({ token: "fixture-key", port: "8756" });
+    checkHealth.mockResolvedValue(true);
+    const queue = (summary: string): QueueData => ({
+      items: [], stats: { total: 0, review_first: 0, standard: 0, high_confidence: 0, summary },
+    });
+    const fetch = vi.mocked(fetchQueue);
+    fetch.mockResolvedValueOnce(queue("Initial queue"));
+    const { unmount } = render(app);
+    await screen.findByText("Initial queue");
+    const socket = vi.mocked(connectWebSocket);
+    const notify = socket.mock.lastCall![0];
+    const ws = socket.mock.results[socket.mock.results.length - 1].value;
+    fetch.mockResolvedValueOnce(queue("Ready queue"));
+    await act(async () => notify({ type: "ready" }));
+    expect(screen.getByText("Ready queue")).toBeVisible();
+    fetch.mockResolvedValueOnce(queue("One graded"));
+    await act(async () => notify({ type: "job_progress" }));
+    expect(screen.getByText("One graded")).toBeVisible();
+    let finish!: (value: QueueData) => void;
+    fetch.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    fetch.mockResolvedValueOnce(queue("Batch completed"));
+    await act(async () => {
+      notify({ type: "job_progress" });
+      notify({ type: "job_done" });
+    });
+    await act(async () => finish(queue("Old progress")));
+    expect(screen.getByText("Batch completed")).toBeVisible();
+    await act(async () => ws.onclose({ code: 1008 }));
+    expect(screen.getByText(/Live grading progress disconnected/)).toBeVisible();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Restart local engine" }));
+    const reconnected = socket.mock.lastCall![0];
+    expect(reconnected).not.toBe(notify);
+    await act(async () => reconnected({ type: "ready" }));
+    expect(screen.queryByText(/Live grading progress disconnected/)).not.toBeInTheDocument();
+    unmount();
+    expect(ws.onclose).toBeNull();
+    expect(ws.close).toHaveBeenCalled();
+  });
 
   it("shows why the engine failed instead of waiting forever", async () => {
     checkHealth.mockResolvedValue(false);

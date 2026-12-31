@@ -167,6 +167,8 @@ export async function installModel(modelName: string): Promise<{ success: boolea
 
 export function connectWebSocket(onMessage: (msg: any) => void): WebSocket {
   const ws = new WebSocket(`${base.replace("http", "ws")}/ws/jobs`);
+  const launchToken = token;
+  ws.onopen = () => ws.send(JSON.stringify({ type: "auth", token: launchToken }));
   ws.onmessage = (e) => onMessage(JSON.parse(e.data));
   return ws;
 }
