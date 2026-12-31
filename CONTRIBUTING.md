@@ -9,7 +9,7 @@ document format support, and accessibility improvements.
 ```bash
 git clone https://github.com/your-org/grader.git
 cd grader
-uv sync
+uv sync --extra dev
 ollama pull qwen3:8b && ollama pull minicpm-v4.6:latest
 ./scripts/make_models.sh                    # bake context-capped variants
 

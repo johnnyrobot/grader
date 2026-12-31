@@ -126,7 +126,7 @@ can come from `CANVAS_BASE_URL` + `CANVAS_API_TOKEN`/`CANVAS_TOKEN`, or from the
 ## Development
 
 ```bash
-uv sync                                              # deps
+uv sync --extra dev                                    # deps
 ollama pull qwen3:8b && ollama pull minicpm-v4.6:latest
 ./scripts/make_models.sh                             # create capped grader tags
 
