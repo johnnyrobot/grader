@@ -219,3 +219,139 @@ def test_the_operators_contact_address_goes_only_to_crossref(captured, contact_e
         assert request.url.params["mailto"] == "operator@example.org"
         assert "mailto:operator@example.org" in request.headers["user-agent"]
     assert not _requests_mention(elsewhere, "operator@example.org")
+
+
+# -- A busy lookup service is not evidence about the citation ------------------
+
+
+@pytest.fixture
+def lookups(monkeypatch):
+    """Answer doi.org and Crossref from a script of status codes, without waiting."""
+    script: dict[str, list[int]] = {}
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        statuses = script.get(request.url.host, [])
+        status = statuses.pop(0) if statuses else 200
+        if status != 200:
+            return httpx.Response(status, headers={"Retry-After": "1"})
+        if "crossref.org" in request.url.host:
+            return httpx.Response(200, json={"message": {"items": [CROSSREF_ITEM]}})
+        return httpx.Response(200, json=CROSSREF_ITEM)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client",
+        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
+    )
+    monkeypatch.setattr(citations.time, "sleep", lambda _seconds: None)
+    return script, seen
+
+
+DOI_REFERENCE = "Bassler, B. (2019). Quorum Sensing in Bacterial Populations. doi:10.1234/example"
+PLAIN_REFERENCE = (
+    "Bassler, B. (2019). Quorum Sensing in Bacterial Populations. Journal of Microbiology."
+)
+
+
+def test_a_doi_is_looked_up_again_when_doi_org_is_busy(lookups):
+    script, seen = lookups
+    script["doi.org"] = [429, 503]
+
+    check = citations.verify(DOI_REFERENCE, check_claim=False)
+
+    assert check.resolved_metadata["title"] == CROSSREF_ITEM["title"][0], "the third try got through"
+    assert check.verdict not in ("unreachable", "not_found")
+    assert [r.url.host for r in seen[:3]] == ["doi.org"] * 3
+
+
+def test_a_real_doi_is_not_called_fabricated_when_doi_org_stays_busy(lookups):
+    script, _seen = lookups
+    script["doi.org"] = [503] * citations.LOOKUP_ATTEMPTS
+
+    check = citations.verify(DOI_REFERENCE, check_claim=False)
+
+    assert check.verdict == "unreachable"
+    assert "503" in check.error
+
+
+def test_a_doi_that_doi_org_says_does_not_exist_is_still_not_found(lookups):
+    script, seen = lookups
+    script["doi.org"] = [404]
+
+    check = citations.verify(DOI_REFERENCE, check_claim=False)
+
+    assert check.verdict == "not_found"
+    assert len(seen) == 1, "a plain 404 is an answer, not a reason to ask again"
+
+
+def test_a_real_doi_is_not_called_fabricated_when_doi_org_refuses_the_request(lookups):
+    script, seen = lookups
+    script["doi.org"] = [403]
+
+    check = citations.verify(DOI_REFERENCE, check_claim=False)
+
+    assert check.verdict == "unreachable"
+    assert len(seen) == 1, "a refusal is not retried"
+
+
+def test_a_reference_is_not_called_fabricated_when_crossref_stays_busy(lookups):
+    script, _seen = lookups
+    script["api.crossref.org"] = [429] * citations.LOOKUP_ATTEMPTS
+
+    check = citations.verify(PLAIN_REFERENCE, check_claim=False)
+
+    assert check.verdict == "unreachable"
+    assert "429" in check.error
+
+
+def test_a_reference_is_not_called_fabricated_when_the_network_is_down(monkeypatch):
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route to host", request=request)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client",
+        lambda **kw: real_client(transport=httpx.MockTransport(refuse), **kw),
+    )
+    monkeypatch.setattr(citations.time, "sleep", lambda _seconds: None)
+
+    assert citations.verify(PLAIN_REFERENCE, check_claim=False).verdict == "unreachable"
+    assert citations.verify(DOI_REFERENCE, check_claim=False).verdict == "unreachable"
+
+
+def _answer_every_request_with(monkeypatch, handler) -> list[httpx.Request]:
+    seen: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client",
+        lambda **kw: real_client(transport=httpx.MockTransport(record), **kw),
+    )
+    monkeypatch.setattr(citations.time, "sleep", lambda _seconds: None)
+    return seen
+
+
+def test_a_success_page_that_is_not_metadata_is_not_an_answer(monkeypatch):
+    """A block page or a proxy error can arrive with status 200."""
+    _answer_every_request_with(
+        monkeypatch, lambda request: httpx.Response(200, text="<html>Please wait...</html>")
+    )
+
+    assert citations.verify(DOI_REFERENCE, check_claim=False).verdict == "unreachable"
+    assert citations.verify(PLAIN_REFERENCE, check_claim=False).verdict == "unreachable"
+
+
+def test_a_timeout_is_not_tried_again(monkeypatch):
+    def stall(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    seen = _answer_every_request_with(monkeypatch, stall)
+
+    assert citations.verify(DOI_REFERENCE, check_claim=False).verdict == "unreachable"
+    assert len(seen) == 1

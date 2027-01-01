@@ -37,6 +37,52 @@ MAILTO = os.environ.get("GRADER_CONTACT_EMAIL", "").strip()
 CROSSREF_USER_AGENT = f"{USER_AGENT} (mailto:{MAILTO})" if MAILTO else USER_AGENT
 CROSSREF_CONTACT = {"mailto": MAILTO} if MAILTO else {}
 
+LOOKUP_ATTEMPTS = 3
+MAX_RETRY_WAIT = 5.0  # seconds; a longer Retry-After is not worth holding a grading batch for
+
+
+class LookupUnavailable(Exception):
+    """A lookup service could not answer. This says nothing about the citation."""
+
+
+def _is_busy(status_code: int) -> bool:
+    """Statuses worth asking again for."""
+    return status_code in (408, 429) or status_code >= 500
+
+
+def _retry_wait(response: httpx.Response | None, attempt: int) -> float:
+    try:
+        asked = float(response.headers.get("Retry-After", "")) if response is not None else 0.0
+    except ValueError:
+        asked = 0.0
+    return min(max(asked, float(attempt + 1)), MAX_RETRY_WAIT)
+
+
+def _get_with_retry(client: httpx.Client, url: str, **kwargs: Any) -> httpx.Response:
+    """GET from a lookup service, trying again while it is busy or the connection drops.
+
+    Returns the last response, which can still be a busy one. Raises LookupUnavailable
+    when no attempt got an answer. A timeout is not retried: it has already cost the
+    client's full timeout once.
+    """
+    response: httpx.Response | None = None
+    error: Exception | None = None
+    for attempt in range(LOOKUP_ATTEMPTS):
+        if attempt:
+            time.sleep(_retry_wait(response, attempt - 1))
+        try:
+            response = client.get(url, **kwargs)
+        except httpx.TimeoutException as exc:
+            raise LookupUnavailable(f"{type(exc).__name__}: {exc}") from exc
+        except httpx.HTTPError as exc:
+            response, error = None, exc
+            continue
+        if not _is_busy(response.status_code):
+            return response
+    if response is None:
+        raise LookupUnavailable(f"{type(error).__name__}: {error}") from error
+    return response
+
 DOI_REGEX = re.compile(r"10\.\d{4,9}/[^\s\"<>]+", re.IGNORECASE)
 URL_REGEX = re.compile(r"https?://[^\s\"<>]+")
 
@@ -85,7 +131,16 @@ def verify(reference: str, claim: str = "", *, check_claim: bool = True) -> Cita
 
 def _verify_doi(doi: str, reference: str, claim: str, check_claim: bool) -> CitationCheck:
     """Resolve a DOI via doi.org content negotiation, compare metadata to reference."""
-    metadata = _doi_content_negotiation(doi)
+    try:
+        metadata = _doi_content_negotiation(doi)
+    except LookupUnavailable as exc:
+        # doi.org could not answer. That is not evidence about the citation.
+        return CitationCheck(
+            verdict="unreachable",
+            confidence=0.5,
+            resolution_layer="L0-doi",
+            error=f"Could not check DOI {doi}: {exc}",
+        )
 
     if metadata is None:
         # DOI doesn't resolve — might be unregistered or fabricated
@@ -145,16 +200,22 @@ def _verify_doi(doi: str, reference: str, claim: str, check_claim: bool) -> Cita
 
 
 def _doi_content_negotiation(doi: str) -> dict | None:
-    """Resolve DOI via content negotiation → citeproc-JSON."""
+    """Resolve DOI via content negotiation → citeproc-JSON.
+
+    Returns None when doi.org answers that the DOI does not resolve (404 or 410).
+    Raises LookupUnavailable for any other failure to get an answer.
+    """
     url = f"https://doi.org/{doi}"
     headers = {"Accept": "application/vnd.citationstyles.csl+json", "User-Agent": USER_AGENT}
     try:
         with httpx.Client(timeout=15, follow_redirects=True) as client:
-            r = client.get(url, headers=headers)
-            if r.status_code == 404:
+            r = _get_with_retry(client, url, headers=headers)
+            if r.status_code in (404, 410):
                 return None
             if r.status_code != 200:
-                return None
+                # Only "no such DOI" is an answer about the citation. Anything else
+                # (busy, blocked, an error page) means the question went unanswered.
+                raise LookupUnavailable(f"doi.org returned {r.status_code}")
             data = r.json()
         # Normalize into our standard shape
         return {
@@ -166,8 +227,11 @@ def _doi_content_negotiation(doi: str) -> dict | None:
             "first_author": _first_author(data),
             "url": data.get("URL", f"https://doi.org/{doi}"),
         }
-    except Exception:
-        return None
+    except LookupUnavailable:
+        raise
+    except Exception as exc:
+        # A success whose body is not the metadata we asked for is not an answer either.
+        raise LookupUnavailable(f"doi.org answer could not be read: {type(exc).__name__}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -181,23 +245,24 @@ def _verify_crossref_bibliographic(reference: str, claim: str, check_claim: bool
 
     try:
         with httpx.Client(timeout=20, follow_redirects=True) as client:
-            r = client.get(
+            r = _get_with_retry(
+                client,
                 "https://api.crossref.org/works",
                 params={"query.bibliographic": query, "rows": 3, **CROSSREF_CONTACT},
                 headers={"User-Agent": CROSSREF_USER_AGENT},
             )
             if r.status_code != 200:
-                return CitationCheck(
-                    verdict="not_found", confidence=0.5,
-                    resolution_layer="L0-crossref-bibliographic",
-                    error=f"Crossref returned {r.status_code}",
-                )
+                # A search that did not run found nothing out about the citation.
+                raise LookupUnavailable(f"Crossref returned {r.status_code}")
             items = r.json().get("message", {}).get("items", [])
-    except Exception as e:
+    except Exception as exc:
+        # Crossref could not answer, or its answer could not be read. Neither is
+        # evidence about the citation.
+        detail = str(exc) if isinstance(exc, LookupUnavailable) else type(exc).__name__
         return CitationCheck(
-            verdict="not_found", confidence=0.5,
+            verdict="unreachable", confidence=0.5,
             resolution_layer="L0-crossref-bibliographic",
-            error=f"Crossref query failed: {e}",
+            error=f"Could not check with Crossref: {detail}",
         )
 
     if not items:
@@ -513,7 +578,8 @@ def _check_retracted_crossref(doi: str) -> bool:
     """Fallback: check Crossref for update-to metadata indicating retraction."""
     try:
         with httpx.Client(timeout=10, follow_redirects=True) as client:
-            r = client.get(
+            r = _get_with_retry(
+                client,
                 f"https://api.crossref.org/works/{doi}",
                 params=CROSSREF_CONTACT,
                 headers={"User-Agent": CROSSREF_USER_AGENT},

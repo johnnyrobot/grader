@@ -190,6 +190,15 @@ def main() -> None:
     print(f"\nRetraction check: {summary['retraction_check']['caught']}/"
           f"{summary['retraction_check']['total']} caught")
 
+    # The lookups are live, so a run can differ from the last one. Say which rows were
+    # wrong and why, or a failed run cannot be told apart from a busy lookup service.
+    wrong = [r for r in summary["results"] if not r["correct"]]
+    if wrong:
+        print("\nRows that did not match:")
+        for r in wrong:
+            print(f"  {r['id']}: expected={r['expected']} got={r['got']} "
+                  f"layer={r['resolution_layer']} error={r['error'] or '-'}")
+
     # Pass criteria
     passed = True
     if summary["accuracy"] < 0.90:
