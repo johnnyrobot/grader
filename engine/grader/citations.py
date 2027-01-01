@@ -27,10 +27,14 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, Field
 
+USER_AGENT = "Grader/0.1"
+
 # Crossref asks automated clients for a contact address. None is sent unless the person
-# running Grader sets GRADER_CONTACT_EMAIL. It is the operator's address, never a student's.
+# running Grader sets GRADER_CONTACT_EMAIL, and then only to api.crossref.org: doi.org and
+# the sites a paper cites get the plain user agent. It is the operator's address, never a
+# student's.
 MAILTO = os.environ.get("GRADER_CONTACT_EMAIL", "").strip()
-USER_AGENT = f"Grader/0.1 (mailto:{MAILTO})" if MAILTO else "Grader/0.1"
+CROSSREF_USER_AGENT = f"{USER_AGENT} (mailto:{MAILTO})" if MAILTO else USER_AGENT
 CROSSREF_CONTACT = {"mailto": MAILTO} if MAILTO else {}
 
 DOI_REGEX = re.compile(r"10\.\d{4,9}/[^\s\"<>]+", re.IGNORECASE)
@@ -180,7 +184,7 @@ def _verify_crossref_bibliographic(reference: str, claim: str, check_claim: bool
             r = client.get(
                 "https://api.crossref.org/works",
                 params={"query.bibliographic": query, "rows": 3, **CROSSREF_CONTACT},
-                headers={"User-Agent": USER_AGENT},
+                headers={"User-Agent": CROSSREF_USER_AGENT},
             )
             if r.status_code != 200:
                 return CitationCheck(
@@ -512,7 +516,7 @@ def _check_retracted_crossref(doi: str) -> bool:
             r = client.get(
                 f"https://api.crossref.org/works/{doi}",
                 params=CROSSREF_CONTACT,
-                headers={"User-Agent": USER_AGENT},
+                headers={"User-Agent": CROSSREF_USER_AGENT},
             )
             if r.status_code != 200:
                 return False

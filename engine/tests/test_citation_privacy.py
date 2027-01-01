@@ -201,12 +201,21 @@ def test_no_contact_address_is_sent_unless_the_operator_sets_one(captured, conta
     assert all("@" not in request.headers["user-agent"] for request in captured)
 
 
-def test_the_operators_contact_address_goes_to_crossref_when_set(captured, contact_email):
+def test_the_operators_contact_address_goes_only_to_crossref(captured, contact_email):
+    """A paper can cite any site, so the address must not ride along to the sites it cites."""
     contact_email("operator@example.org")
 
+    citations.verify(
+        "Bassler, B. (2019). Quorum Sensing. doi:10.1234/example",
+        claim=STUDENT_CLAIM,
+    )
+    citations.verify("Bassler, B. (2019). Quorum Sensing. Journal of Microbiology.")
     citations._check_retracted_crossref("10.1234/example")
 
-    (request,) = captured
-    assert request.url.params["mailto"] == "operator@example.org"
-    assert "mailto:operator@example.org" in request.headers["user-agent"]
-
+    crossref = [r for r in captured if r.url.host == "api.crossref.org"]
+    elsewhere = [r for r in captured if r.url.host != "api.crossref.org"]
+    assert crossref and elsewhere, "the test needs requests of both kinds"
+    for request in crossref:
+        assert request.url.params["mailto"] == "operator@example.org"
+        assert "mailto:operator@example.org" in request.headers["user-agent"]
+    assert not _requests_mention(elsewhere, "operator@example.org")
