@@ -28,18 +28,6 @@ from scripts.release_version_guard import collect as collect_release_version
 
 SOURCE_REPO = "johnnyrobot/grader"
 RELEASE_REPO = "johnnyrobot/grader-releases"
-# Backward-compatible names used by the optional hosted-runner secret helper.
-EXPECTED_REPO = SOURCE_REPO
-REQUIRED_ACTIONS_SECRETS = (
-    "APPLE_CERTIFICATE_P12_BASE64",
-    "APPLE_CERTIFICATE_PASSWORD",
-    "APPLE_SIGNING_IDENTITY",
-    "APPLE_ID",
-    "APPLE_APP_SPECIFIC_PASSWORD",
-    "APPLE_TEAM_ID",
-    "TAURI_SIGNING_KEY",
-    "TAURI_SIGNING_PRIVATE_KEY_PASSWORD",
-)
 DEFAULT_CONFIG = Path("app/src-tauri/tauri.conf.json")
 DEFAULT_WORKFLOW = Path(".github/workflows/release.yml")
 DEFAULT_PUBLISHER = Path("scripts/publish_local_release.py")

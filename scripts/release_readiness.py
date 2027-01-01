@@ -626,8 +626,7 @@ def build_next_actions(evidence: dict[str, Any]) -> list[dict[str, Any]]:
                     "--out-dir artifacts/release-evidence/clean-machine-handoff "
                     "--github-release-evidence artifacts/release-evidence/github-release-preflight-current.json "
                     "--updater-channel-evidence artifacts/release-evidence/updater-channel-current.json "
-                    "--updater-key-evidence artifacts/release-evidence/updater-key-current.json "
-                    "--github-release-secrets-evidence artifacts/release-evidence/github-release-secrets-current.json"
+                    "--updater-key-evidence artifacts/release-evidence/updater-key-current.json"
                 ),
                 (
                     "uv run python scripts/clean_machine_evidence.py "
