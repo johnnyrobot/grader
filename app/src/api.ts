@@ -92,16 +92,6 @@ export async function importSubmissions(
   return r.json().then((j) => j.imported);
 }
 
-export async function createRubric(rubricText: string, title?: string): Promise<any> {
-  const r = await fetch(`${base}/api/rubrics`, {
-    method: "POST",
-    headers: { ...headers(), "Content-Type": "application/json" },
-    body: JSON.stringify({ rubric_text: rubricText, title }),
-  });
-  if (!r.ok) throw new Error(`rubric: ${r.status}`);
-  return r.json();
-}
-
 export async function getRubric(title: string): Promise<any> {
   const r = await fetch(`${base}/api/rubrics/${encodeURIComponent(title)}`, { headers: headers() });
   if (!r.ok) throw new Error(`get rubric: ${r.status}`);

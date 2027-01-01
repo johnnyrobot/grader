@@ -30,7 +30,6 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.clean_machine_evidence import manual_evidence_runbook, manual_evidence_template
-from scripts.github_release_secrets import setup_runbook as github_release_secrets_runbook
 from scripts.updater_key_doctor import private_shell_runbook as updater_key_private_runbook
 
 
@@ -168,7 +167,6 @@ def build_package(
     readiness_report: Path | None = None,
     signing_evidence: Path | None = None,
     release_version_evidence: Path | None = None,
-    github_release_secrets_evidence: Path | None = None,
     github_release_evidence: Path | None = None,
     updater_channel_evidence: Path | None = None,
     updater_key_evidence: Path | None = None,
@@ -196,21 +194,18 @@ def build_package(
         "readiness_report": _safe_copy(readiness_report, evidence_dir, copy_artifacts=True),
         "signing_evidence": _safe_copy(signing_evidence, evidence_dir, copy_artifacts=True),
         "release_version_evidence": _safe_copy(release_version_evidence, evidence_dir, copy_artifacts=True),
-        "github_release_secrets_evidence": _safe_copy(github_release_secrets_evidence, evidence_dir, copy_artifacts=True),
         "github_release_evidence": _safe_copy(github_release_evidence, evidence_dir, copy_artifacts=True),
         "updater_channel_evidence": _safe_copy(updater_channel_evidence, evidence_dir, copy_artifacts=True),
         "updater_key_evidence": _safe_copy(updater_key_evidence, evidence_dir, copy_artifacts=True),
     }
 
     runbook = out_dir / "clean-machine-runbook.md"
-    github_runbook = out_dir / "github-release-secrets-runbook.md"
     updater_runbook = out_dir / "updater-key-private-runbook.md"
     template = out_dir / "clean-machine-manual-evidence.json"
     readme = out_dir / "README.md"
     manifest_path = out_dir / "release-evidence-package.json"
 
     runbook.write_text(manual_evidence_runbook())
-    github_runbook.write_text(github_release_secrets_runbook())
     updater_runbook.write_text(updater_key_private_runbook())
     template.write_text(json.dumps(manual_evidence_template(), indent=2, sort_keys=True) + "\n")
     readme.write_text(_readme(summary))
@@ -224,7 +219,6 @@ def build_package(
         "files": files,
         "generated_files": {
             "runbook": _file_metadata(runbook),
-            "github_release_secrets_runbook": _file_metadata(github_runbook),
             "updater_key_private_runbook": _file_metadata(updater_runbook),
             "manual_template": _file_metadata(template),
             "readme": _file_metadata(readme),
@@ -247,7 +241,6 @@ def main() -> None:
     parser.add_argument("--readiness-report", type=Path, default=Path("artifacts/release-readiness/release-readiness.json"))
     parser.add_argument("--signing-evidence", type=Path, default=Path("artifacts/release-evidence/signing-current.json"))
     parser.add_argument("--release-version-evidence", type=Path, default=Path("artifacts/release-evidence/release-version.json"))
-    parser.add_argument("--github-release-secrets-evidence", type=Path, default=Path("artifacts/release-evidence/github-release-secrets-current.json"))
     parser.add_argument("--github-release-evidence", type=Path, default=Path("artifacts/release-evidence/github-release-preflight-current.json"))
     parser.add_argument("--updater-channel-evidence", type=Path, default=Path("artifacts/release-evidence/updater-channel-current.json"))
     parser.add_argument("--updater-key-evidence", type=Path, default=Path("artifacts/release-evidence/updater-key-current.json"))
@@ -265,7 +258,6 @@ def main() -> None:
         readiness_report=args.readiness_report,
         signing_evidence=args.signing_evidence,
         release_version_evidence=args.release_version_evidence,
-        github_release_secrets_evidence=args.github_release_secrets_evidence,
         github_release_evidence=args.github_release_evidence,
         updater_channel_evidence=args.updater_channel_evidence,
         updater_key_evidence=args.updater_key_evidence,

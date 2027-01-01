@@ -357,43 +357,6 @@ def _fetch_url(url: str) -> tuple[str, bool] | None:
 # L3: Local claim check
 # ---------------------------------------------------------------------------
 
-def _check_reachability(doi: str, metadata: dict) -> CitationCheck | None:
-    """Check if the full text is reachable. Returns None if reachable (fall through to verified)."""
-    url = metadata.get("url") or f"https://doi.org/{doi}"
-    fetch_result = _fetch_url(url)
-
-    if fetch_result is None:
-        return CitationCheck(
-            verdict="unreachable",
-            confidence=0.6,
-            resolution_layer="L2-fetch",
-            flags=["paywalled"],
-            resolved_metadata=metadata,
-            error="Source metadata verified but full text unreachable",
-        )
-
-    text, is_js = fetch_result
-    if not text:
-        if is_js:
-            return CitationCheck(
-                verdict="unreachable",
-                confidence=0.6,
-                resolution_layer="L2-fetch-js",
-                flags=["js_only"],
-                resolved_metadata=metadata,
-                error="Source requires JS rendering",
-            )
-        return CitationCheck(
-            verdict="unreachable",
-            confidence=0.6,
-            resolution_layer="L2-fetch",
-            resolved_metadata=metadata,
-            error="Source returned empty content",
-        )
-
-    return None
-
-
 def _is_substantive_claim(claim: str, metadata: dict) -> bool:
     """Check if a claim is substantive enough to warrant L2/L3 verification.
 

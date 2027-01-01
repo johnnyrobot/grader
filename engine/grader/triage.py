@@ -28,7 +28,6 @@ function of its inputs, with no store and no lookup of its own.
 
 from __future__ import annotations
 
-import statistics
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -225,5 +224,3 @@ def summarize(triages: list[Triage]) -> QueueStats:
     return s
 
 
-def median_or_none(xs: list[float]) -> float | None:
-    return statistics.median(xs) if xs else None

@@ -560,9 +560,6 @@ class OverrideRequest(BaseModel):
     teacher_feedback: str = ""
 
 
-class ApproveRequest(BaseModel):
-    pass
-
 
 # ---------------------------------------------------------------------------
 # Endpoints

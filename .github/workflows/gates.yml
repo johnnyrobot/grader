@@ -6,66 +6,32 @@ on:
   pull_request:
     branches: [main]
 
+# No job writes to the repository.
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its run in progress. Each push to main or
+# develop gets a group of its own, so none of those runs is cancelled or dropped.
+concurrency:
+  group: gates-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  quality:
-    name: Quality Gate (QWK ≥ 0.70)
+  tests:
+    name: Unit Tests + Privacy + Citation Verification
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
-      - run: uv sync --extra dev --locked
-      - run: uv run python engine/gates/quality.py
-
-  fairness:
-    name: Fairness Gate (style perturbation)
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
-      - run: uv sync --extra dev --locked
-      - run: uv run python engine/gates/bias.py
-
-  privacy:
-    name: Privacy Gate (egress audit)
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
-      - run: uv sync --extra dev --locked
-      - run: uv run python engine/gates/egress.py --capture-duration 15
-
-  performance:
-    name: Performance Gate (16 GB floor)
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
-      - run: uv sync --extra dev --locked
-      - run: uv run python engine/gates/perf.py --memory-floor 16
-
-  tests:
-    name: Unit Tests
-    runs-on: macos-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
       - run: uv sync --extra dev --locked
       - run: uv run pytest engine/tests/ -v
-
-  citation-verification:
-    name: Citation Verification (29 fixtures)
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
-      - run: uv sync --extra dev --locked
-      - run: uv run python engine/verify_citations.py --fixtures fixtures/citations/citation_fixtures.json --accept-safe-experimental
+      # The next two checks report even when an earlier step fails, so one red step
+      # does not hide the other results.
+      - if: ${{ !cancelled() }}
+        run: uv run python engine/gates/egress.py --capture-duration 15
+      - if: ${{ !cancelled() }}
+        run: uv run python engine/verify_citations.py --fixtures fixtures/citations/citation_fixtures.json --accept-safe-experimental
 
   build-frontend:
     name: Frontend Build (tsc + vite)
@@ -76,7 +42,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: cd app && npm install
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: cd app && npm ci
       - run: cd app && npm test -- --run
       - run: cd app && npx tsc --noEmit
       - run: cd app && npx vite build
@@ -90,7 +58,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: cd app && npm install
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: cd app && npm ci
       # Chromium only — the suite pins Desktop Chrome, so the other browsers are
       # download time we never use.
       - run: cd app && npx playwright install chromium

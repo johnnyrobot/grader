@@ -1,8 +1,7 @@
-"""Rubric ingestion: paste/build, import from Canvas, versioning.
+"""Rubric ingestion: paste/build, versioning.
 
 The rubric is the grading contract (schema.py). This module handles getting rubrics
-INTO the system from external sources: pasted text, structured input, or Canvas
-(via canvas-pp-cli's `rubrics show`).
+INTO the system from external sources: pasted text and structured input.
 
 Rubric versions are immutable once created — every grade references its rubric version
 so the audit trail can reconstruct what the model was told at grading time.
@@ -10,7 +9,6 @@ so the audit trail can reconstruct what the model was told at grading time.
 
 from __future__ import annotations
 
-import json
 import re
 from datetime import datetime, timezone
 
@@ -243,101 +241,3 @@ def _parse_levels_from_text(text: str) -> list[RubricLevel]:
         if level:
             levels.append(level)
     return levels
-
-
-# ---------------------------------------------------------------------------
-# Canvas import (via canvas-pp-cli subprocess)
-# ---------------------------------------------------------------------------
-
-def import_from_canvas(
-    course_id: int | str,
-    assignment_id: int | str,
-    *,
-    cli_path: str = "canvas-pp-cli",
-) -> Rubric:
-    """Import a rubric from Canvas via canvas-pp-cli's `rubrics show` command.
-
-    canvas-pp-cli returns JSON in {meta, results} envelope (reads use {results},
-    NOT {data} — gotcha #2 in docs/phases/P3.md). The rubric payload contains
-    criteria with ratings (Canvas calls score levels "ratings").
-    """
-    import subprocess
-
-    result = subprocess.run(
-        [cli_path, "rubrics", "show", str(course_id), str(assignment_id), "--agent"],
-        capture_output=True, text=True, timeout=30,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"canvas-pp-cli failed: {result.stderr[:200]}")
-
-    envelope = json.loads(result.stdout)
-    # Reads return {meta, results}, not {data}
-    data = envelope.get("results") or envelope.get("data") or envelope
-    if isinstance(data, list) and data:
-        data = data[0]
-
-    title = data.get("title", f"Canvas Rubric (course {course_id})")
-    criteria: list[RubricCriterion] = []
-
-    for i, crit in enumerate(data.get("criteria", [])):
-        cid = crit.get("id", f"criterion_{i}")
-        # Canvas rubric criterion ids are often long strings; shorten
-        cid = re.sub(r"[^a-z0-9]+", "_", str(cid).lower()[:30]).strip("_") or f"c{i}"
-        description = crit.get("description", crit.get("long_description", ""))
-        max_pts = float(crit.get("points", 5.0))
-        ctype = CriterionType.ANALYTIC
-
-        levels: list[RubricLevel] = []
-        for rating in crit.get("ratings", []):
-            levels.append(RubricLevel(
-                score=float(rating.get("points", 0)),
-                label=rating.get("description", ""),
-                descriptor=rating.get("long_description", rating.get("description", "")),
-            ))
-        if not levels:
-            levels = [
-                RubricLevel(score=max_pts, label="Full marks", descriptor="Meets all expectations."),
-                RubricLevel(score=0, label="No marks", descriptor="Does not meet expectations."),
-            ]
-
-        criteria.append(RubricCriterion(
-            id=cid, title=crit.get("description", f"Criterion {i+1}")[:80],
-            description=description, max_points=max_pts,
-            criterion_type=ctype, levels=levels,
-        ))
-
-    return Rubric(title=title, criteria=criteria)
-
-
-# ---------------------------------------------------------------------------
-# Rubric versioning: create a new version with amended text
-# ---------------------------------------------------------------------------
-
-def amend_criterion(
-    rubric: Rubric,
-    criterion_id: str,
-    *,
-    new_description: str | None = None,
-    new_max_points: float | None = None,
-    new_levels: list[RubricLevel] | None = None,
-) -> Rubric:
-    """Create a new rubric version with one criterion amended.
-
-    This is the teacher's action after accepting/editing a RefinementProposal.
-    The original rubric version is preserved (immutable); the new version is stored
-    and used for subsequent grades.
-    """
-    new_criteria = []
-    for c in rubric.criteria:
-        if c.id == criterion_id:
-            new_criteria.append(RubricCriterion(
-                id=c.id,
-                title=c.title,
-                description=new_description or c.description,
-                max_points=new_max_points if new_max_points is not None else c.max_points,
-                criterion_type=c.criterion_type,
-                levels=new_levels or c.levels,
-            ))
-        else:
-            new_criteria.append(c.model_copy())
-    return Rubric(title=rubric.title, criteria=new_criteria)
