@@ -77,7 +77,7 @@ Confirmed in the current checkout:
 - Public-proxy quality and fairness now pass on the local anchored Mohler ASAG public-proxy
   artifact: 40/40 scored rows, QWK 0.845 against a 0.623 human-ceiling-adjusted floor, both source
   checks passing, all five perturbation families passing, and 0 grading errors.
-- Guarded live Canvas app E2E passes on `canvas.johnnyrobot.ai` course `106`, assignment `2841`:
+- Guarded live Canvas app E2E passes on a self-hosted Canvas test server, course `106`, assignment `2841`:
   import → teacher override/approval → Canvas post → Progress completed → exact score and at
   least one teacher feedback comment read back.
 - `scripts/release_readiness.py` writes a consolidated JSON/Markdown verdict with blocker
@@ -167,6 +167,10 @@ uv run python scripts/clean_machine_evidence.py --app /Applications/Grader.app -
 uv run python scripts/release_evidence_package.py --out-dir artifacts/release-evidence/clean-machine-handoff --github-release-evidence artifacts/release-evidence/github-release-preflight-current.json --updater-channel-evidence artifacts/release-evidence/updater-channel-current.json
 uv run python scripts/release_readiness.py --profile public_beta --expected-version 0.1.1 --public-proxy-dir artifacts/public_proxy/mohler_asag_diverse_anchored_fenced --citation-artifact artifacts/citation-results.json --canvas-artifact artifacts/release-evidence/canvas-live-current.json --privacy-artifact artifacts/release-evidence/privacy.json --performance-artifact artifacts/release-evidence/performance.json --frontend-artifact artifacts/release-evidence/frontend.json --rust-artifact artifacts/release-evidence/rust.json --release-version-artifact artifacts/release-evidence/release-version.json --github-release-artifact artifacts/release-evidence/github-release-preflight-current.json --updater-artifact artifacts/release-evidence/updater-current.json --updater-channel-artifact artifacts/release-evidence/updater-channel-current.json --updater-key-artifact artifacts/release-evidence/updater-key-current.json --clean-machine-artifact artifacts/release-evidence/clean-machine-local-current.json --out artifacts/release-readiness
 ```
+
+Citation lookups send no contact address. To give Crossref one, as it asks of automated clients,
+set `GRADER_CONTACT_EMAIL` before starting Grader. The address goes to `api.crossref.org` only,
+never to `doi.org` or to the sites a paper cites.
 
 The clean-machine manual template is fail-closed: every manual row must include `passed: true`,
 tester/timestamp/notes, at least one existing evidence file, and all check-specific `assertions`

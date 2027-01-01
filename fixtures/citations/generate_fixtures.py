@@ -28,6 +28,7 @@ import argparse
 import csv
 import io
 import json
+import os
 import random
 import sys
 import urllib.parse
@@ -35,8 +36,10 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-CONTACT = "johnny@johnnyrobot.ai"  # Crossref polite pool; app contact, never a student address
-UA = f"GraderFixtureBuilder/0.1 (https://github.com/johnnyrobot/grader; mailto:{CONTACT})"
+# Crossref asks automated clients for a contact address. None is sent unless the person
+# running this script sets GRADER_CONTACT_EMAIL. It is never a student address.
+CONTACT = os.environ.get("GRADER_CONTACT_EMAIL", "").strip()
+UA = "GraderFixtureBuilder/0.1 (https://github.com/johnnyrobot/grader" + (f"; mailto:{CONTACT})" if CONTACT else ")")
 CROSSREF = "https://api.crossref.org/works"
 RETRACTION_WATCH = "https://api.labs.crossref.org/data/retractionwatch"
 
@@ -67,7 +70,7 @@ def crossref_works(query: str, rows: int) -> list[dict[str, Any]]:
             "rows": rows * 3,  # over-fetch; many records lack authors/year
             "select": "DOI,title,author,issued,container-title,type,URL",
             "filter": "type:journal-article,has-full-text:true",
-            "mailto": CONTACT,
+            **({"mailto": CONTACT} if CONTACT else {}),
         }
     )
     items = fetch_json(f"{CROSSREF}?{params}")["message"]["items"]
@@ -92,7 +95,7 @@ def retracted_dois(limit: int = 5) -> list[dict[str, str]]:
     Only true retractions: the feed also carries corrections and expressions of concern,
     which are a materially different finding and must not be conflated.
     """
-    url = f"{RETRACTION_WATCH}?mailto={urllib.parse.quote(CONTACT)}"
+    url = f"{RETRACTION_WATCH}?mailto={urllib.parse.quote(CONTACT)}" if CONTACT else RETRACTION_WATCH
     try:
         req = urllib.request.Request(url, headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=120) as resp:

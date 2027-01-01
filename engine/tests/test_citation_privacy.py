@@ -13,6 +13,7 @@ These tests capture every request the ladder makes and assert the student's
 sentence is in none of them.
 """
 
+import importlib
 import sys
 from pathlib import Path
 
@@ -168,3 +169,53 @@ def test_an_empty_claim_is_inconclusive_rather_than_unsupported():
     """Nothing asserted is not the same as something contradicted."""
     assert citations._local_claim_check("", "any source text") is None
     assert citations._local_claim_check("a claim", "") is None
+
+
+# -- The operator's contact address -------------------------------------------
+
+
+@pytest.fixture
+def contact_email(monkeypatch):
+    """Load the module as it would start with, or without, GRADER_CONTACT_EMAIL."""
+
+    def start_with(email: str | None) -> None:
+        if email is None:
+            monkeypatch.delenv("GRADER_CONTACT_EMAIL", raising=False)
+        else:
+            monkeypatch.setenv("GRADER_CONTACT_EMAIL", email)
+        importlib.reload(citations)
+
+    yield start_with
+    monkeypatch.undo()
+    importlib.reload(citations)
+
+
+def test_no_contact_address_is_sent_unless_the_operator_sets_one(captured, contact_email):
+    contact_email(None)
+
+    citations.verify("Bassler, B. (2019). Quorum Sensing. Journal of Microbiology.")
+    citations._check_retracted_crossref("10.1234/example")
+
+    assert captured, "the test is meaningless if nothing was requested"
+    assert not _requests_mention(captured, "mailto")
+    assert all("@" not in request.headers["user-agent"] for request in captured)
+
+
+def test_the_operators_contact_address_goes_only_to_crossref(captured, contact_email):
+    """A paper can cite any site, so the address must not ride along to the sites it cites."""
+    contact_email("operator@example.org")
+
+    citations.verify(
+        "Bassler, B. (2019). Quorum Sensing. doi:10.1234/example",
+        claim=STUDENT_CLAIM,
+    )
+    citations.verify("Bassler, B. (2019). Quorum Sensing. Journal of Microbiology.")
+    citations._check_retracted_crossref("10.1234/example")
+
+    crossref = [r for r in captured if r.url.host == "api.crossref.org"]
+    elsewhere = [r for r in captured if r.url.host != "api.crossref.org"]
+    assert crossref and elsewhere, "the test needs requests of both kinds"
+    for request in crossref:
+        assert request.url.params["mailto"] == "operator@example.org"
+        assert "mailto:operator@example.org" in request.headers["user-agent"]
+    assert not _requests_mention(elsewhere, "operator@example.org")
