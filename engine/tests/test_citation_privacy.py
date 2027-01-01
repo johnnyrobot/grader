@@ -286,6 +286,16 @@ def test_a_doi_that_doi_org_says_does_not_exist_is_still_not_found(lookups):
     assert len(seen) == 1, "a plain 404 is an answer, not a reason to ask again"
 
 
+def test_a_real_doi_is_not_called_fabricated_when_doi_org_refuses_the_request(lookups):
+    script, seen = lookups
+    script["doi.org"] = [403]
+
+    check = citations.verify(DOI_REFERENCE, check_claim=False)
+
+    assert check.verdict == "unreachable"
+    assert len(seen) == 1, "a refusal is not retried"
+
+
 def test_a_reference_is_not_called_fabricated_when_crossref_stays_busy(lookups):
     script, _seen = lookups
     script["api.crossref.org"] = [429] * citations.LOOKUP_ATTEMPTS

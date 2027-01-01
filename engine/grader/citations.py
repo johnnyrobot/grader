@@ -46,7 +46,8 @@ class LookupUnavailable(Exception):
 
 
 def _is_busy(status_code: int) -> bool:
-    return status_code == 429 or status_code >= 500
+    """Statuses worth asking again for."""
+    return status_code in (408, 429) or status_code >= 500
 
 
 def _retry_wait(response: httpx.Response | None, attempt: int) -> float:
@@ -195,18 +196,20 @@ def _verify_doi(doi: str, reference: str, claim: str, check_claim: bool) -> Cita
 def _doi_content_negotiation(doi: str) -> dict | None:
     """Resolve DOI via content negotiation → citeproc-JSON.
 
-    Returns None when doi.org answers that the DOI does not resolve. Raises
-    LookupUnavailable when doi.org is busy or cannot be reached.
+    Returns None when doi.org answers that the DOI does not resolve (404 or 410).
+    Raises LookupUnavailable for any other failure to get an answer.
     """
     url = f"https://doi.org/{doi}"
     headers = {"Accept": "application/vnd.citationstyles.csl+json", "User-Agent": USER_AGENT}
     try:
         with httpx.Client(timeout=15, follow_redirects=True) as client:
             r = _get_with_retry(client, url, headers=headers)
-            if _is_busy(r.status_code):
-                raise LookupUnavailable(f"doi.org returned {r.status_code}")
-            if r.status_code != 200:
+            if r.status_code in (404, 410):
                 return None
+            if r.status_code != 200:
+                # Only "no such DOI" is an answer about the citation. Anything else
+                # (busy, blocked, an error page) means the question went unanswered.
+                raise LookupUnavailable(f"doi.org returned {r.status_code}")
             data = r.json()
         # Normalize into our standard shape
         return {
@@ -241,14 +244,9 @@ def _verify_crossref_bibliographic(reference: str, claim: str, check_claim: bool
                 params={"query.bibliographic": query, "rows": 3, **CROSSREF_CONTACT},
                 headers={"User-Agent": CROSSREF_USER_AGENT},
             )
-            if _is_busy(r.status_code):
-                raise LookupUnavailable(f"Crossref returned {r.status_code}")
             if r.status_code != 200:
-                return CitationCheck(
-                    verdict="not_found", confidence=0.5,
-                    resolution_layer="L0-crossref-bibliographic",
-                    error=f"Crossref returned {r.status_code}",
-                )
+                # A search that did not run found nothing out about the citation.
+                raise LookupUnavailable(f"Crossref returned {r.status_code}")
             items = r.json().get("message", {}).get("items", [])
     except LookupUnavailable as exc:
         # Crossref could not answer. That is not evidence about the citation.
