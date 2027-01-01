@@ -319,3 +319,39 @@ def test_a_reference_is_not_called_fabricated_when_the_network_is_down(monkeypat
 
     assert citations.verify(PLAIN_REFERENCE, check_claim=False).verdict == "unreachable"
     assert citations.verify(DOI_REFERENCE, check_claim=False).verdict == "unreachable"
+
+
+def _answer_every_request_with(monkeypatch, handler) -> list[httpx.Request]:
+    seen: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client",
+        lambda **kw: real_client(transport=httpx.MockTransport(record), **kw),
+    )
+    monkeypatch.setattr(citations.time, "sleep", lambda _seconds: None)
+    return seen
+
+
+def test_a_success_page_that_is_not_metadata_is_not_an_answer(monkeypatch):
+    """A block page or a proxy error can arrive with status 200."""
+    _answer_every_request_with(
+        monkeypatch, lambda request: httpx.Response(200, text="<html>Please wait...</html>")
+    )
+
+    assert citations.verify(DOI_REFERENCE, check_claim=False).verdict == "unreachable"
+    assert citations.verify(PLAIN_REFERENCE, check_claim=False).verdict == "unreachable"
+
+
+def test_a_timeout_is_not_tried_again(monkeypatch):
+    def stall(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    seen = _answer_every_request_with(monkeypatch, stall)
+
+    assert citations.verify(DOI_REFERENCE, check_claim=False).verdict == "unreachable"
+    assert len(seen) == 1
