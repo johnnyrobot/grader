@@ -42,7 +42,6 @@ ALLOWLIST_HOSTS = {
     "127.0.0.1",
     "::1",
     "canvas.instructure.com",
-    "canvas.johnnyrobot.ai",
     "doi.org",
     "api.crossref.org",
     "api.semanticscholar.org",

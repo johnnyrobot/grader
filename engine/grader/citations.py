@@ -19,6 +19,7 @@ citation is far worse than missing a fake one.
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from typing import Any
@@ -26,8 +27,11 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, Field
 
-MAILTO = "johnny@johnnyrobot.ai"  # app-level contact for Crossref polite pool, never student
-USER_AGENT = f"Grader/0.1 (mailto:{MAILTO})"
+# Crossref asks automated clients for a contact address. None is sent unless the person
+# running Grader sets GRADER_CONTACT_EMAIL. It is the operator's address, never a student's.
+MAILTO = os.environ.get("GRADER_CONTACT_EMAIL", "").strip()
+USER_AGENT = f"Grader/0.1 (mailto:{MAILTO})" if MAILTO else "Grader/0.1"
+CROSSREF_CONTACT = {"mailto": MAILTO} if MAILTO else {}
 
 DOI_REGEX = re.compile(r"10\.\d{4,9}/[^\s\"<>]+", re.IGNORECASE)
 URL_REGEX = re.compile(r"https?://[^\s\"<>]+")
@@ -175,7 +179,7 @@ def _verify_crossref_bibliographic(reference: str, claim: str, check_claim: bool
         with httpx.Client(timeout=20, follow_redirects=True) as client:
             r = client.get(
                 "https://api.crossref.org/works",
-                params={"query.bibliographic": query, "rows": 3, "mailto": MAILTO},
+                params={"query.bibliographic": query, "rows": 3, **CROSSREF_CONTACT},
                 headers={"User-Agent": USER_AGENT},
             )
             if r.status_code != 200:
@@ -507,7 +511,7 @@ def _check_retracted_crossref(doi: str) -> bool:
         with httpx.Client(timeout=10, follow_redirects=True) as client:
             r = client.get(
                 f"https://api.crossref.org/works/{doi}",
-                params={"mailto": MAILTO},
+                params=CROSSREF_CONTACT,
                 headers={"User-Agent": USER_AGENT},
             )
             if r.status_code != 200:

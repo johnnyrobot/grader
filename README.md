@@ -77,7 +77,7 @@ Confirmed in the current checkout:
 - Public-proxy quality and fairness now pass on the local anchored Mohler ASAG public-proxy
   artifact: 40/40 scored rows, QWK 0.845 against a 0.623 human-ceiling-adjusted floor, both source
   checks passing, all five perturbation families passing, and 0 grading errors.
-- Guarded live Canvas app E2E passes on `canvas.johnnyrobot.ai` course `106`, assignment `2841`:
+- Guarded live Canvas app E2E passes on a self-hosted Canvas test server, course `106`, assignment `2841`:
   import → teacher override/approval → Canvas post → Progress completed → exact score and at
   least one teacher feedback comment read back.
 - `scripts/release_readiness.py` writes a consolidated JSON/Markdown verdict with blocker
