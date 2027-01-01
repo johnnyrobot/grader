@@ -43,7 +43,7 @@ and teacher-specific accuracy claims still require institution-authorized local 
 | Engine (grading, calibration, triage) | 🟢 Working |
 | Calibration validation | 🟡 P1 built (anchors +0.135 QWK at k=6) |
 | Desktop app (Tauri + React) | 🟢 Built — light/dark preferences, onboarding, queue, review, settings, model manager |
-| UI verification | 🟢 66 frontend tests (10 files); no serious/critical axe findings |
+| UI verification | 🟢 66 frontend tests (10 files) + 7 Playwright E2E tests; no serious/critical axe findings |
 | Canvas integration | 🟢 Live app-level import → teacher override/approve → post → Progress complete → score/comment read-back passed in `ZZ-GRADER-TEST` |
 | Document parsing + handwriting | 🟡 Built — Docling + Apple Vision + grader-vision |
 | Citation verification | 🟡 20/29 correct (69%); retraction check 3/3; accepted only as visibly experimental until accuracy reaches the enabled-mode gate |
@@ -62,7 +62,7 @@ and real student work requires institutional authorization and the documented FE
 
 Confirmed in the current checkout:
 
-- Python tests: 699 passed.
+- Python tests: 686 passed.
 - Frontend tests: 66 passed (10 files); TypeScript/Vite production build and Rust `cargo check` pass.
 - The complete mocked desktop workflow passes in Playwright across onboarding, queue, review,
   settings, model management, and local-engine recovery. The visual sweep now fail-closes unless it
